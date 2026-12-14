@@ -2,6 +2,7 @@
 //   router.get('/periods', requireClientKey, getPeriods)  - клієнтський ключ (з лімітом) або ключ адміністратора
 //   router.get('/keys', requireAdminKey, getKeys)         - лише ключ адміністратора
 import type { Request, RequestHandler, Response } from 'express';
+import { addLogContext } from '../core/log.ts';
 import { findClientKey } from '../keys/api-keys.ts';
 import { clientIp, enforceLimit, HttpError, sameKey, type Ctx, type Limiters } from './common.ts';
 
@@ -33,6 +34,11 @@ export const createKeyGuards = (ctx: Ctx, limiters: Limiters): KeyGuards => {
       limiters.failedAuth.recordFailure(ip);
       throw new HttpError(401, 'X-Api-Key required');
     }
+    // хто звертався - у рядок запиту (request-log.ts) і в контекст логу; сам ключ не пишеться
+    const keyId = auth.role === 'client' ? auth.keyId : undefined;
+    res.locals.role = auth.role;
+    res.locals.keyId = keyId;
+    addLogContext({ role: auth.role, keyId });
     return auth;
   };
 

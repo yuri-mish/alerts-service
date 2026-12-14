@@ -50,7 +50,32 @@ curl -H "X-Api-Key: $KEY" -X POST "https://alerts.starsam.net/sync?wait=1"
 
 ## Розгортання (VPS, ~/projects/alerts)
 
-- `.env.db` - `DATABASE_URL` (Postgres 18 на хості), `.env` - `ALERTS_TOKEN`, `API_KEY`, `PORT=6020`, `SYNC_TIME=03:30`, необов'язково `TIME_ZONE` (IANA, за замовчуванням `Europe/Kyiv`): за нею рахуються доби, місяці, `SYNC_TIME` і час у відповідях.
+- `.env.db` - `DATABASE_URL` (Postgres 18 на хості), `.env` - `ALERTS_TOKEN`, `API_KEY`, `PORT=6020`, `SYNC_TIME=03:30`, необов'язково `TIME_ZONE` (IANA, за замовчуванням `Europe/Kyiv`): за нею рахуються доби, місяці, `SYNC_TIME` і час у відповідях. Логи: `LOG_LEVEL`, `LOG_RETENTION_DAYS`, `LOG_FILE_MAX_SIZE` (див. «Логи»).
 - `docker compose up -d --build` - контейнер у host-мережі, слухає `127.0.0.1:6020`, nginx -> https.
 - Міграції застосовуються при старті. Разовий прогін: `docker compose run --rm alerts node src/sync-once.ts`.
 - Тести (потрібен Postgres, працюють в окремій схемі): `set -a; . ./.env.db; set +a; npm test`.
+
+## Логи
+
+Структуровані (pino): один JSON-рядок на подію — `time`, `level`, `module`, `msg`, `pid`, поля події; помилки — `err`
+(тип, повідомлення, стек). Пишуться в stdout (`docker compose logs`, обмежено 3×10 МБ) і у файли
+`~/logs/alerts/alerts.<дата>.<номер>.log` (у контейнері `/logs`): новий файл щодоби або при `LOG_FILE_MAX_SIZE`
+(20m); лишаються останні `LOG_RETENTION_DAYS` (7) файлів, старіші видаляються при ротації. Рівень — `LOG_LEVEL`
+(`info`; `debug` — ще й `/health`, статика, перебудова відрізків).
+
+Відстеження — ідентифікатор операції в кожному рядку:
+- `reqId` — HTTP-запит: з заголовка `X-Request-Id` (якщо є) або новий UUID, повертається у відповіді в `X-Request-Id`;
+  рядок `request completed` — метод, адреса, код, `ms`, `role`/`keyId` (сам ключ не пишеться);
+- `runId` + `trigger` — прогін синхронізації (той самий id, що в `/runs`), `region` і `ms` — у рядках регіонів;
+- `opId` + `op` — фонові операції (`monitor`, `scheduled-sync`).
+
+Тіла запитів, заголовки, IP і дані з форм не пишуться; поля `key`, `token`, `email`… і значення секретів з `.env`
+маскуються (`[REDACTED]`).
+
+```bash
+# усе по одному запиту / прогону
+grep -h '"reqId":"<id>"' ~/logs/alerts/*.log
+grep -h '"runId":42' ~/logs/alerts/*.log | jq -c '{time, level, msg, region, ms}'
+# лише помилки за сьогодні
+jq -c 'select(.level == "error" or .level == "fatal")' ~/logs/alerts/alerts.$(date +%F).*.log
+```

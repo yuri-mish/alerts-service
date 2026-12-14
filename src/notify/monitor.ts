@@ -6,10 +6,12 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Db } from '../core/db.ts';
-import { log } from '../core/log.ts';
+import { createLog, newOperationId, withLogContext } from '../core/log.ts';
 import { config } from '../core/config.ts';
 import type { Telegram } from './telegram.ts';
 import { resendContactMessages } from './contact.ts';
+
+const log = createLog('monitor');
 
 export type Send = (text: string) => Promise<void>;
 
@@ -140,7 +142,7 @@ export const createMonitor = (db: Db, send: Send, opts: MonitorOptions) => {
       newest = newestBackup(opts.backupDir);
     } catch (e) {
       newest = null;
-      log.warn('backup dir is not readable', { dir: opts.backupDir, error: (e as Error).message });
+      log.warn('backup dir is not readable', { dir: opts.backupDir, err: e });
     }
     if (newest && current.getTime() - newest.time.getTime() <= staleMs) {
       await backupIncident.resolved(`✅ Бекап бази знову є: ${newest.name}`);
@@ -160,16 +162,19 @@ export const createMonitor = (db: Db, send: Send, opts: MonitorOptions) => {
     await resendContactMessages(db, send);
   };
 
-  /** Одна перевірка; помилка однієї частини не зупиняє інші */
-  const check = async () => {
-    for (const step of [checkRuns, checkSyncFreshness, checkBackup, resendContacts]) {
-      try {
-        await step();
-      } catch (e) {
-        log.error('monitor check failed', { step: step.name, error: (e as Error).message });
+  /** Одна перевірка (свій opId у логах); помилка однієї частини не зупиняє інші */
+  const check = () =>
+    withLogContext({ opId: newOperationId(), op: 'monitor' }, async () => {
+      const started = Date.now();
+      for (const step of [checkRuns, checkSyncFreshness, checkBackup, resendContacts]) {
+        try {
+          await step();
+        } catch (e) {
+          log.error('monitor check failed', { step: step.name, err: e });
+        }
       }
-    }
-  };
+      log.debug('monitor check done', { ms: Date.now() - started });
+    });
 
   const start = (): (() => void) => {
     void check();

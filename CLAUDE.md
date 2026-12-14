@@ -150,6 +150,16 @@
 - `src/sync/scheduler.ts` — **croner** (16.11.2026): cron `'30 3 * * *'` з `SYNC_TIME` у зоні `config.timeZone`, `protect`
   (без накладання); у ніч переходу на літній час 03:30 не існує → запуск о 04:00. При старті — догін, якщо вдалого прогону
   не було 20 год (`trigger: startup`). У лозі старту — `scheduler started` з `nextRun`.
+- **Логування** — pino + pino-http + pino-roll (14.12.2026, вимога користувача — глобальне правило в `~/.claude/CLAUDE.md`):
+  `src/core/log.ts` — `createLog('модуль')` (виклик `log.info(msg, fields)`, помилка — полем `err: e`, не `e.message`);
+  контекст операції в `AsyncLocalStorage`: `withLogContext({...}, fn)`, `addLogContext` — поля в кожен рядок усередині.
+  `reqId` (HTTP, `src/http/request-log.ts`: з `X-Request-Id` або UUID, повертається в заголовку; `bindRequestContext`
+  — **після** `express.json`, інакше контекст губиться), `runId`+`trigger` (прогін, `startSync`), `opId`+`op` (монітор,
+  розклад). `role`/`keyId` — з `auth.ts` через `res.locals`. Маскування: поля `key/token/email/…` + значення секретів з
+  config + токен Telegram у тексті (`hooks.streamWrite`). Тіла, заголовки, IP — не логуються. Файли: `LOG_DIR`
+  (у compose `/logs` ← `~/logs/alerts`, теку створює `deploy.sh`), щодоби новий файл + `LOG_FILE_MAX_SIZE`,
+  лишається `LOG_RETENTION_DAYS` (7) файлів (тиждень — вибір користувача 14.12.2026) (`limit.removeOtherLogFiles` — і після перезапусків); stdout — docker
+  json-file 3×10 МБ. Тип для pino-roll — `src/types/pino-roll.d.ts`. Перевірено локально: видаляє найстаріші файли.
 - `deploy.sh` — деплой на VPS; `scripts/backup.sh` — `pg_dump` (пароль лише через `PGPASSWORD`, не аргументом).
 - Тести (16.11.2026 розбито за темами): `test/unit.test.ts` — без бази (розбір API, ліміти, вебхук, схеми zod;
   `npm run test:unit`, працює й локально); з базою — `sync`, `api`, `key-requests`, `notify` `.test.ts`; спільне —
@@ -168,7 +178,7 @@
   parameter properties) + Prettier (`.prettierrc.json`: одинарні лапки, 120 символів); `npm run check` = tsc + eslint +
   prettier --check; `npm run format` — відформатувати. Таблиці маршрутів (ланцюжок `express.Router().get(...)`,
   вирівняний стовпчиками) — під `// prettier-ignore`. HTML і `.md` Prettier не чіпає.
-- Залежності: `pg`, `express` 5, `zod` 4, `helmet` 8, `croner` 11, `swagger-ui-dist` 5, `compression` 1 (brotli рівень 5 — рівень 11 за замовчуванням стискав би 1,7 МБ JS ~3 с на кожен запит; nginx стискає лише HTML) (+ dev: typescript, @types, eslint, typescript-eslint, prettier). Користувач (16.11.2026): **сміливо пропонувати** відомі
+- Залежності: `pg`, `express` 5, `zod` 4, `helmet` 8, `croner` 11, `swagger-ui-dist` 5, `pino` 10, `pino-http` 11, `pino-roll` 4, `compression` 1 (brotli рівень 5 — рівень 11 за замовчуванням стискав би 1,7 МБ JS ~3 с на кожен запит; nginx стискає лише HTML) (+ dev: typescript, @types, eslint, typescript-eslint, prettier). Користувач (16.11.2026): **сміливо пропонувати** відомі
   бібліотеки, які вважаю кращими, замість саморобної інфраструктури (пропонувати, не ставити мовчки).
 
 ## VPS

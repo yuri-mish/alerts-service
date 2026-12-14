@@ -5,15 +5,18 @@ import zlib from 'node:zlib';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
 import compression from 'compression';
-import { log } from '../core/log.ts';
+import { createLog, withLogContext } from '../core/log.ts';
 import { ValidationError } from '../core/validation.ts';
 import { createFailureTracker, createRateLimiter } from '../keys/api-keys.ts';
 import { createPublicStats } from '../site/stats.ts';
 import { createKeyGuards } from './auth.ts';
 import { HttpError, type Ctx, type Deps, type Limiters } from './common.ts';
+import { bindRequestContext, requestLogger } from './request-log.ts';
 import { createPublicRouter } from './handlers/public.ts';
 import { createDataRouter } from './handlers/data.ts';
 import { createAdminRouter } from './handlers/admin.ts';
+
+const log = createLog('http');
 
 // Заявки на ключ (форма лендінгу, без ключа): не більше 3 з одного IP на годину
 const KEY_REQUESTS_PER_HOUR = 3;
@@ -27,11 +30,11 @@ const HOUR_MS = 60 * 60_000;
 // CORS: GET-ендпоінти можна викликати з браузера з будь-якого сайту (ключ - у заголовку X-Api-Key)
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Expose-Headers': 'Content-Disposition, Retry-After',
+  'Access-Control-Expose-Headers': 'Content-Disposition, Retry-After, X-Request-Id',
 };
 const CORS_PREFLIGHT_HEADERS = {
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'X-Api-Key, Content-Type',
+  'Access-Control-Allow-Headers': 'X-Api-Key, Content-Type, X-Request-Id',
   'Access-Control-Max-Age': '86400',
 };
 
@@ -86,7 +89,8 @@ const errorMessage = (err: unknown, status: number): string => {
 // Обробник помилок Express розпізнає саме за чотирма параметрами
 const handleError = (err: unknown, req: Request, res: Response, _next: NextFunction) => {
   const status = errorStatus(err);
-  if (status >= 500) log.error('http error', { path: req.path, error: (err as Error).message });
+  // помилка розбору тіла приходить до bindRequestContext - тому reqId додаємо явно
+  if (status >= 500) withLogContext({ reqId: req.id }, () => log.error('http error', { path: req.path, err }));
   if (res.headersSent) {
     res.end();
     return;
@@ -111,6 +115,8 @@ export const createApp = (ctx: Ctx): express.Express => {
 
   const app = express();
   app.disable('x-powered-by');
+  // першим: рахує тривалість усього запиту і присвоює reqId
+  app.use(requestLogger);
   // стиснення відповідей (brotli/gzip): nginx стискає лише HTML, а Swagger UI - 1,7 МБ JS, JSON API - теж текст
   // brotli за замовчуванням - рівень 11 (дуже повільно на кожен запит); 5 - майже той самий розмір у рази швидше
   app.use(compression({ brotli: { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } } }));
@@ -118,6 +124,7 @@ export const createApp = (ctx: Ctx): express.Express => {
   app.use(corsHeaders);
   // тіло - JSON незалежно від Content-Type (форми й тести можуть не ставити application/json)
   app.use(express.json({ limit: '100kb', type: () => true }));
+  app.use(bindRequestContext);
   app.use(createPublicRouter(deps));
   app.use(createDataRouter(deps));
   app.use(createAdminRouter(deps));

@@ -1,7 +1,9 @@
 import { tx, type Client, type Db } from '../core/db.ts';
 import { ApiError, type ApiAlert, type Fetcher } from './alerts-api.ts';
-import { log } from '../core/log.ts';
+import { createLog, withLogContext } from '../core/log.ts';
 import { config } from '../core/config.ts';
+
+const log = createLog('sync');
 
 const STALE_AFTER_H = 72; // тривога "висить" довше (3 доби) - закриваємо
 const STALE_DURATION_MIN = 30; // ... тривалістю 30 хв
@@ -162,6 +164,7 @@ export const closeStale = async (c: Client, now: Date, touched: Set<number>): Pr
  */
 export const rebuildPeriods = async (c: Client, ids: number[]): Promise<void> => {
   if (!ids.length) return;
+  const started = Date.now();
   await c.query('delete from alert_periods where alert_id = any($1)', [ids]);
   const sql = `
     insert into alert_periods (alert_id, day, month, region_uid, location_uid, level,
@@ -210,6 +213,7 @@ export const rebuildPeriods = async (c: Client, ids: number[]): Promise<void> =>
            round(extract(epoch from (p.f - p.s)) / 60)::integer
       from pieces p`;
   await c.query(sql, [ids, config.timeZone, REPORT_ALERT_TYPE]);
+  log.debug('periods rebuilt', { alerts: ids.length, ms: Date.now() - started });
 };
 
 export type RegionResult = ApplyStats & { region: number; warning?: string; error?: string };
@@ -231,12 +235,15 @@ const runSync = async (
   const results: RegionResult[] = [];
   let staleClosed = 0;
   let fatal: string | null = null;
+  const runStarted = Date.now();
   try {
     const regions = (await db.query<{ uid: number }>('select uid from regions where enabled order by uid')).rows;
+    log.info('sync started', { regions: regions.length });
     for (let i = 0; i < regions.length; i++) {
       const uid = regions[i].uid;
       if (i > 0) await sleep(pauseMs);
       const r: RegionResult = { region: uid, fetched: 0, inserted: 0, updated: 0 };
+      const regionStarted = Date.now();
       try {
         const prev = (
           await db.query<{ last: Date | null }>('select max(last_seen_at) as last from alerts where region_uid = $1', [
@@ -259,11 +266,11 @@ const runSync = async (
         }
       } catch (e) {
         r.error = (e as Error).message;
-        log.error('region sync failed', { region: uid, error: r.error });
+        log.error('region sync failed', { region: uid, err: e });
         if (e instanceof ApiError && e.fatal) fatal = r.error;
       }
       results.push(r);
-      log.info('region synced', { ...r });
+      log.info('region synced', { ...r, ms: Date.now() - regionStarted });
       if (fatal) break;
     }
     staleClosed = await tx(db, async (c) => {
@@ -280,6 +287,8 @@ const runSync = async (
       JSON.stringify({ regions: results, staleClosed }),
       fatal,
     ]);
+    const level = status === 'ok' ? 'info' : status === 'partial' ? 'warn' : 'error';
+    log[level]('sync finished', { status, failed, staleClosed, ms: Date.now() - runStarted });
     return { runId, status, regions: results, staleClosed };
   } catch (e) {
     const msg = (e as Error).message;
@@ -290,7 +299,7 @@ const runSync = async (
         msg,
       ])
       .catch(() => {});
-    log.error('sync failed', { runId, error: msg });
+    log.error('sync failed', { err: e, ms: Date.now() - runStarted });
     return { runId, status: 'error', regions: results, staleClosed };
   } finally {
     await lockClient.query('select pg_advisory_unlock($1)', [LOCK_KEY]).catch(() => {});
@@ -326,6 +335,7 @@ export const startSync = async (
     throw e;
   }
 
-  const done = runSync(db, fetcher, runId, lockClient, pauseMs, now);
+  // runId і trigger - у кожен рядок логу цього прогону
+  const done = withLogContext({ runId, trigger }, () => runSync(db, fetcher, runId, lockClient, pauseMs, now));
   return { runId, done };
 };

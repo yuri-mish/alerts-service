@@ -1,12 +1,14 @@
 // Заявки на ключ API з лендінгу: перевірка, збереження в БД, повідомлення адміну в Telegram з кнопками
 // «Прийняти» (створити ключ) / «Відмовити». Email поки не надсилається: адмін отримує готовий текст листа.
 import type { Db } from '../core/db.ts';
-import { log } from '../core/log.ts';
+import { createLog } from '../core/log.ts';
 import { createKey } from './api-keys.ts';
 import type { Telegram } from '../notify/telegram.ts';
 import { config } from '../core/config.ts';
 import { z } from 'zod';
 import { isBotSubmission, optionalText, requiredText, validate } from '../core/validation.ts';
+
+const log = createLog('key-requests');
 
 const SITE_URL = `${config.publicUrl}/`;
 
@@ -125,7 +127,7 @@ export const submitKeyRequest = async (db: Db, telegram: Telegram | null, reques
     ]);
   } catch (e) {
     const error = (e as Error).message;
-    log.error('key request telegram failed', { id: stored.id, error });
+    log.error('key request telegram failed', { id: stored.id, err: e });
     await db.query('update key_requests set telegram_error = $2 where id = $1', [stored.id, error]);
   }
   return stored.id;
@@ -205,7 +207,7 @@ export const decideKeyRequest = async (
     try {
       await markDecided(telegram, request, line);
     } catch (e) {
-      log.error('telegram edit failed', { id: request.id, error: (e as Error).message });
+      log.error('telegram edit failed', { id: request.id, err: e });
     }
   }
 

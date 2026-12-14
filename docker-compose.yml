@@ -10,8 +10,13 @@ services:
       - .env.db
       - .env
     # бекапи (scripts/backup.sh) - лише для читання: спостерігач перевіряє, що свіжий дамп є
+    # логи у файлах з ротацією (src/core/log.ts): щодоби новий файл, зберігаються LOG_RETENTION_DAYS (7) діб
+    environment:
+      LOG_DIR: /logs
     volumes:
       - ${HOME}/backups/alerts:/backups:ro
+      - ${HOME}/logs/alerts:/logs
+    # docker logs (stdout) - окремо, обмежено розміром
     logging:
       driver: json-file
       options:

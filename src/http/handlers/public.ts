@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import express, { type Request, type Response, type Router } from 'express';
 import { config } from '../../core/config.ts';
-import { log } from '../../core/log.ts';
+import { createLog } from '../../core/log.ts';
 import { createSitePages, type StaticPage } from '../../site/site.ts';
 import {
   handleTelegramUpdate,
@@ -14,6 +14,8 @@ import {
 import { parseContactMessage, submitContactMessage } from '../../notify/contact.ts';
 import { clientIp, enforceLimit, HttpError, jsonBody, sameKey, type Deps } from '../common.ts';
 import { createOpenApiSpec } from '../openapi.ts';
+
+const log = createLog('telegram');
 
 /** Тека з файлами Swagger UI (пакет swagger-ui-dist; без типів, тому шлях - через package.json) */
 const SWAGGER_UI_DIR = path.dirname(createRequire(import.meta.url).resolve('swagger-ui-dist/package.json'));
@@ -71,7 +73,7 @@ export const createPublicRouter = ({ ctx, db, limiters, publicStats }: Deps): Ro
     try {
       await handleTelegramUpdate(db, ctx.telegram, update);
     } catch (e) {
-      log.error('telegram update failed', { error: (e as Error).message });
+      log.error('telegram update failed', { err: e });
     }
     res.json({ ok: true });
   };

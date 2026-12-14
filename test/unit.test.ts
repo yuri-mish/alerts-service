@@ -11,6 +11,10 @@ import { validate, ValidationError } from '../src/core/validation.ts';
 import { parseKeyRequest } from '../src/keys/key-requests.ts';
 import { parseContactMessage } from '../src/notify/contact.ts';
 import { intListField, levelField, monthField } from '../src/http/common.ts';
+import express from 'express';
+import type { AddressInfo } from 'node:net';
+import { createLoggers, currentLogContext, withLogContext, wrapLogger } from '../src/core/log.ts';
+import { bindRequestContext, requestLogger } from '../src/http/request-log.ts';
 
 test('parseHistory: location_uid рядком, alert_level, null кінець', () => {
   const r = parseHistory({
@@ -123,4 +127,87 @@ test('поля рядка запиту: місяць, список цілих, �
   assert.throws(() => validate(z.object({ month: monthField }), {}), { message: 'month: required (YYYY-MM)' });
   const tooMany = Array.from({ length: 201 }, (_, i) => i).join(',');
   assert.throws(() => validate(query, { region: tooMany }), { message: 'region: too many values (max 200)' });
+});
+
+/** Логер, що пише в масив (розібрані JSON-рядки) */
+const memoryLog = (secrets: string[] = []) => {
+  const lines: Record<string, unknown>[] = [];
+  const stream = { write: (line: string) => void lines.push(JSON.parse(line)) };
+  const { app } = createLoggers(stream, 'debug', secrets);
+  return { lines, log: wrapLogger(app.child({ module: 'test' })) };
+};
+
+test('лог: JSON-рядок з рівнем словом, модулем, помилкою зі стеком', () => {
+  const { lines, log } = memoryLog();
+  log.error('boom', { id: 7, err: new TypeError('bad') });
+  const [line] = lines;
+  assert.equal(line.level, 'error');
+  assert.equal(line.module, 'test');
+  assert.equal(line.msg, 'boom');
+  assert.equal(line.id, 7);
+  assert.match(String(line.time), /^\d{4}-\d{2}-\d{2}T/);
+  const err = line.err as { type: string; message: string; stack: string };
+  assert.equal(err.type, 'TypeError');
+  assert.equal(err.message, 'bad');
+  assert.match(err.stack, /TypeError: bad/);
+});
+
+test('лог: контекст операції проходить через async-виклики, вкладений доповнює зовнішній', async () => {
+  const { lines, log } = memoryLog();
+  await withLogContext({ runId: 5 }, async () => {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    log.info('outer');
+    await withLogContext({ region: 14 }, async () => log.info('inner'));
+  });
+  log.info('outside');
+  assert.deepEqual(
+    lines.map((line) => [line.msg, line.runId, line.region]),
+    [
+      ['outer', 5, undefined],
+      ['inner', 5, 14],
+      ['outside', undefined, undefined],
+    ],
+  );
+});
+
+test('лог: секрети не потрапляють - поля-ключі, значення з config, токен Telegram у тексті', () => {
+  const { lines, log } = memoryLog(['AdminKey123', 'short']);
+  log.warn('x', {
+    email: 'a@b.c',
+    nested: { token: 't' },
+    text: 'got AdminKey123 at https://api.telegram.org/bot1234567890:AAHkZ_abcdefghijklmnopqrstuvwxyz012/send',
+    word: 'short',
+  });
+  const [line] = lines;
+  assert.equal(line.email, '[REDACTED]');
+  assert.deepEqual(line.nested, { token: '[REDACTED]' });
+  assert.equal(line.text, 'got [REDACTED] at https://api.telegram.org/bot[REDACTED]/send');
+  // коротке значення не маскується (зачепило б звичайний текст)
+  assert.equal(line.word, 'short');
+});
+
+test('HTTP: X-Request-Id - з запиту або новий, і reqId у контексті обробника (після розбору JSON)', async () => {
+  const app = express();
+  app.use(requestLogger);
+  app.use(express.json({ type: () => true }));
+  app.use(bindRequestContext);
+  app.post('/echo', async (_req, res) => {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    res.json(currentLogContext());
+  });
+  const server = app.listen(0);
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const own = await fetch(`${base}/echo`, { method: 'POST', body: '{"a":1}', headers: { 'X-Request-Id': 'abc-1' } });
+    assert.equal(own.headers.get('x-request-id'), 'abc-1');
+    assert.deepEqual(await own.json(), { reqId: 'abc-1' });
+
+    // не схожий на ідентифікатор - замінюється на UUID
+    const bad = await fetch(`${base}/echo`, { method: 'POST', body: '{}', headers: { 'X-Request-Id': 'a b<c>' } });
+    const generated = bad.headers.get('x-request-id') ?? '';
+    assert.match(generated, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(await bad.json(), { reqId: generated });
+  } finally {
+    server.close();
+  }
 });

@@ -42,7 +42,8 @@ else
 fi
 
 echo "==> 3/3 Збірка і запуск контейнера"
-$SSH "cd $REMOTE_DIR && docker compose up -d --build && docker compose ps"
+# тека логів - заздалегідь від імені користувача (інакше docker створить її від root і контейнер не зможе писати)
+$SSH "mkdir -p ~/logs/alerts && cd $REMOTE_DIR && docker compose up -d --build && docker compose ps"
 
 if [ "$FOLLOW_LOGS" = 1 ]; then
   $SSH "cd $REMOTE_DIR && docker compose logs -f --tail=50"

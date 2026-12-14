@@ -1,7 +1,9 @@
 // Мінімальний клієнт Telegram Bot API (лише те, що потрібно для заявок на ключ). Без parse_mode:
 // текст, введений користувачем, не може зламати розмітку.
 import { createHash } from 'node:crypto';
-import { log } from '../core/log.ts';
+import { createLog } from '../core/log.ts';
+
+const log = createLog('telegram');
 
 export type InlineButton = { text: string; callback_data: string };
 
@@ -88,7 +90,7 @@ export const registerWebhook = async (
   } catch (e) {
     const delay = delaysMs[Math.min(attempt, delaysMs.length - 1)];
     log.error('telegram webhook failed, will retry', {
-      error: (e as Error).message,
+      err: e,
       retryInSec: Math.round(delay / 1000),
     });
     const retry = () => void registerWebhook(api, url, secret, delaysMs, attempt + 1);

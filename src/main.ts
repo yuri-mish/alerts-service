@@ -4,9 +4,20 @@ import { migrate } from './migrate.ts';
 import { createFetcher } from './sync/alerts-api.ts';
 import { createServer } from './http/server.ts';
 import { startScheduler } from './sync/scheduler.ts';
-import { log } from './core/log.ts';
+import { createLog, flushLogs } from './core/log.ts';
 import { setupTelegram } from './notify/telegram.ts';
 import { startMonitor } from './notify/monitor.ts';
+
+const log = createLog('main');
+
+// неперехоплена помилка - у лог зі стеком і завершення (docker перезапустить контейнер)
+const crash = (msg: string, err: unknown) => {
+  log.fatal(msg, { err });
+  flushLogs();
+  process.exit(1);
+};
+process.on('uncaughtException', (err) => crash('uncaught exception', err));
+process.on('unhandledRejection', (reason) => crash('unhandled rejection', reason));
 
 requireConfig('alertsToken', 'apiKey');
 
@@ -27,7 +38,15 @@ const server = createServer({
   telegram,
 });
 server.listen(config.port, config.host, () => {
-  log.info('listening', { host: config.host, port: config.port, syncTime: config.syncTime, timeZone: config.timeZone });
+  log.info('listening', {
+    host: config.host,
+    port: config.port,
+    syncTime: config.syncTime,
+    timeZone: config.timeZone,
+    logLevel: config.logLevel,
+    logDir: config.logDir || null,
+    logRetentionDays: config.logRetentionDays,
+  });
 });
 const stopScheduler = startScheduler(db, fetcher, config.syncTime);
 
@@ -37,7 +56,12 @@ const shutdown = (sig: string) => {
   log.info('shutdown', { sig });
   stopScheduler();
   stopMonitor();
-  server.close(() => db.end().finally(() => process.exit(0)));
+  server.close(() =>
+    db.end().finally(() => {
+      flushLogs();
+      process.exit(0);
+    }),
+  );
   setTimeout(() => process.exit(0), 10_000).unref();
 };
 process.on('SIGTERM', () => shutdown('SIGTERM'));

@@ -40,6 +40,31 @@ const readRateLimit = (): number => {
   return value;
 };
 
+const LOG_LEVELS = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+
+/** Рівень логів (pino): за замовчуванням info; debug - ще й статика, /health, перебудова відрізків */
+const readLogLevel = (): LogLevel => {
+  const value = readEnv('LOG_LEVEL') || 'info';
+  const level = LOG_LEVELS.find((name) => name === value);
+  if (!level) throw new Error(`LOG_LEVEL must be one of: ${LOG_LEVELS.join(', ')}`);
+  return level;
+};
+
+/** Скільки діб зберігати файли логів (один файл на добу; старіші видаляються при ротації) */
+const readLogRetentionDays = (): number => {
+  const value = Number(readEnv('LOG_RETENTION_DAYS') || 7);
+  if (!Number.isInteger(value) || value < 1) throw new Error('LOG_RETENTION_DAYS must be a positive integer');
+  return value;
+};
+
+/** Найбільший розмір одного файлу логів: 20m, 500k, 1g */
+const readLogFileMaxSize = (): string => {
+  const value = readEnv('LOG_FILE_MAX_SIZE') || '20m';
+  if (!/^\d+[kmg]$/.test(value)) throw new Error('LOG_FILE_MAX_SIZE must look like 20m, 500k or 1g');
+  return value;
+};
+
 export const config = {
   databaseUrl: readDatabaseUrl(),
   alertsToken: readEnv('ALERTS_TOKEN'),
@@ -58,6 +83,11 @@ export const config = {
   syncTime: readSyncTime(), // у зоні timeZone
   /** За цією зоною рахуються доби, місяці, розклад (syncTime) і час у відповідях API */
   timeZone: readTimeZone(),
+  logLevel: readLogLevel(),
+  /** Тека для файлів логів з ротацією; порожньо - лише stdout (docker logs) */
+  logDir: readEnv('LOG_DIR'),
+  logRetentionDays: readLogRetentionDays(),
+  logFileMaxSize: readLogFileMaxSize(),
 };
 
 const ENV_NAMES = { alertsToken: 'ALERTS_TOKEN', apiKey: 'API_KEY' } as const;

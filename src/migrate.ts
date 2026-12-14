@@ -3,7 +3,9 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createPool, tx, type Db } from './core/db.ts';
 import { config } from './core/config.ts';
-import { log } from './core/log.ts';
+import { createLog } from './core/log.ts';
+
+const log = createLog('migrate');
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'migrations');
 

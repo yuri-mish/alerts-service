@@ -1,9 +1,11 @@
 // «Написати автору» з лендінгу: перевірка, збереження в БД, пересилання в Telegram адміну.
 import type { Db } from '../core/db.ts';
-import { log } from '../core/log.ts';
+import { createLog } from '../core/log.ts';
 import type { Telegram } from './telegram.ts';
 import { z } from 'zod';
 import { isBotSubmission, requiredText, validate } from '../core/validation.ts';
+
+const log = createLog('contact');
 
 /** Поля форми «Написати автору» */
 const contactMessageSchema = z.object({
@@ -78,7 +80,7 @@ export const submitContactMessage = async (
     await db.query('delete from contact_messages where id = $1', [id]);
   } catch (e) {
     const error = (e as Error).message;
-    log.error('contact message telegram failed', { id, error });
+    log.error('contact message telegram failed', { id, err: e });
     await db.query('update contact_messages set telegram_error = $2 where id = $1', [id, error]);
   }
   return id;
