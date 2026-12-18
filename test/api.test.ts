@@ -370,7 +370,13 @@ test('документація API: /openapi.json зі схем zod, сторі�
       paths: Record<string, { get: { parameters: { name: string; required: boolean }[] } }>;
     };
     assert.equal(spec.openapi, '3.1.0');
-    assert.deepEqual(Object.keys(spec.paths).sort(), ['/1c/alerts', '/alerts/{id}', '/periods', '/summary']);
+    assert.deepEqual(Object.keys(spec.paths).sort(), [
+      '/1c/alerts',
+      '/alerts/{id}',
+      '/healthz',
+      '/periods',
+      '/summary',
+    ]);
     const month = spec.paths['/1c/alerts'].get.parameters.find((p) => p.name === 'month');
     assert.equal(month?.required, true, 'month обов’язковий для /1c/alerts');
     assert.equal(spec.paths['/periods'].get.parameters.find((p) => p.name === 'month')?.required, true);

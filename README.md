@@ -26,6 +26,7 @@
 | POST | `/telegram/webhook` | вебхук бота (секрет у `X-Telegram-Bot-Api-Secret-Token`): кнопки «Прийняти» (створює ключ, адміну — готовий лист з ключем) / «Відмовити» (готовий лист з відмовою) |
 | GET | `/stats` | без ключа; агрегат для графіка на лендінгу: години тривог за 30 днів по регіонах (кеш 10 хв) |
 | GET | `/health` | без ключа; останній прогін |
+| GET | `/healthz` | без ключа і ліміту; для моніторингу і healthcheck Docker: `select 1` (таймаут 2 с) → 200 `{"ok":true,"version"}` або 503 `{"ok":false}` (деталі — лише в лог) |
 | GET | `/keys` | адмін: список клієнтських ключів (без самих ключів) |
 | POST | `/keys` | адмін: `{"name": "..."}` - новий ключ (показується **один раз**); `{"name": "...", "key": "..."}` - додати наявний ключ (від 8 символів) |
 | PUT | `/keys/{id}` | адмін: `{"enabled": false}` - вимкнути, `{"name": "..."}` - перейменувати |
@@ -52,6 +53,9 @@ curl -H "X-Api-Key: $KEY" -X POST "https://alerts.starsam.net/sync?wait=1"
 
 - `.env.db` - `DATABASE_URL` (Postgres 18 на хості), `.env` - `ALERTS_TOKEN`, `API_KEY`, `PORT=6020`, `SYNC_TIME=03:30`, необов'язково `TIME_ZONE` (IANA, за замовчуванням `Europe/Kyiv`): за нею рахуються доби, місяці, `SYNC_TIME` і час у відповідях. Логи: `LOG_LEVEL`, `LOG_RETENTION_DAYS`, `LOG_FILE_MAX_SIZE` (див. «Логи»).
 - `docker compose up -d --build` - контейнер у host-мережі, слухає `127.0.0.1:6020`, nginx -> https.
+- На старті сервіс чекає Postgres (`select 1`, повтори 1, 2, 4 … 10 с) до `DB_WAIT_TIMEOUT_MS` (60 с), повторює лише помилки з'єднання
+  (`ECONNREFUSED`, `57P03` тощо; автентифікація/SQL — одразу помилка); далі fatal і `exit 1` — Docker перезапустить.
+  У `docker-compose.yml` — healthcheck на `/healthz` (`docker ps`: healthy).
 - Міграції застосовуються при старті. Разовий прогін: `docker compose run --rm alerts node src/sync-once.ts`.
 - Тести (потрібен Postgres, працюють в окремій схемі): `set -a; . ./.env.db; set +a; npm test`.
 
@@ -61,7 +65,7 @@ curl -H "X-Api-Key: $KEY" -X POST "https://alerts.starsam.net/sync?wait=1"
 (тип, повідомлення, стек). Пишуться в stdout (`docker compose logs`, обмежено 3×10 МБ) і у файли
 `~/logs/alerts/alerts.<дата>.<номер>.log` (у контейнері `/logs`): новий файл щодоби або при `LOG_FILE_MAX_SIZE`
 (20m); лишаються останні `LOG_RETENTION_DAYS` (7) файлів, старіші видаляються при ротації. Рівень — `LOG_LEVEL`
-(`info`; `debug` — ще й `/health`, статика, перебудова відрізків).
+(`info`; `debug` — ще й `/health`, `/healthz`, статика, перебудова відрізків).
 
 Відстеження — ідентифікатор операції в кожному рядку:
 - `reqId` — HTTP-запит: з заголовка `X-Request-Id` (якщо є) або новий UUID, повертається у відповіді в `X-Request-Id`;

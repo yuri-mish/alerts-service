@@ -65,8 +65,16 @@ const readLogFileMaxSize = (): string => {
   return value;
 };
 
+/** Скільки чекати базу на старті (мс), перш ніж завершитися з помилкою; за замовчуванням 60 с */
+const readDbWaitTimeout = (): number => {
+  const value = Number(readEnv('DB_WAIT_TIMEOUT_MS') || 60_000);
+  if (!Number.isInteger(value) || value < 0) throw new Error('DB_WAIT_TIMEOUT_MS must be a non-negative integer');
+  return value;
+};
+
 export const config = {
   databaseUrl: readDatabaseUrl(),
+  dbWaitTimeoutMs: readDbWaitTimeout(),
   alertsToken: readEnv('ALERTS_TOKEN'),
   /** Ключ адміністратора (env API_KEY): доступ до всіх ендпоінтів */
   apiKey: readEnv('API_KEY'),

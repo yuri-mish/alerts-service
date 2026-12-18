@@ -1,5 +1,5 @@
 import { config, requireConfig } from './core/config.ts';
-import { createPool } from './core/db.ts';
+import { createPool, waitForDb } from './core/db.ts';
 import { migrate } from './migrate.ts';
 import { createFetcher } from './sync/alerts-api.ts';
 import { createServer } from './http/server.ts';
@@ -22,6 +22,12 @@ process.on('unhandledRejection', (reason) => crash('unhandled rejection', reason
 requireConfig('alertsToken', 'apiKey');
 
 const db = createPool(config.databaseUrl);
+// після перезапуску сервера Postgres може стартувати пізніше за контейнер - чекаємо, а не падаємо одразу
+try {
+  await waitForDb(db, { timeoutMs: config.dbWaitTimeoutMs });
+} catch (e) {
+  crash('database not available', e);
+}
 await migrate(db);
 
 const fetcher = createFetcher(config.alertsToken);

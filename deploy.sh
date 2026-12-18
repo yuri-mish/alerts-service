@@ -44,6 +44,8 @@ fi
 echo "==> 3/3 Збірка і запуск контейнера"
 # тека логів - заздалегідь від імені користувача (інакше docker створить її від root і контейнер не зможе писати)
 $SSH "mkdir -p ~/logs/alerts && cd $REMOTE_DIR && docker compose up -d --build && docker compose ps"
+# кожна збірка лишає попередній образ без імені - прибираємо лише образи цього проєкту; помилка тут деплой не зриває
+$SSH "docker image prune -f --filter label=com.docker.compose.project=alerts" || echo "Старі образи не прибрано"
 
 if [ "$FOLLOW_LOGS" = 1 ]; then
   $SSH "cd $REMOTE_DIR && docker compose logs -f --tail=50"

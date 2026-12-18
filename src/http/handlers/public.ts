@@ -1,4 +1,5 @@
 // Маршрути без ключа: сторінки сайту, документація API, статистика для графіка, форми лендінгу, вебхук Telegram.
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import express, { type Request, type Response, type Router } from 'express';
@@ -16,6 +17,23 @@ import { clientIp, enforceLimit, HttpError, jsonBody, sameKey, type Deps } from 
 import { createOpenApiSpec } from '../openapi.ts';
 
 const log = createLog('telegram');
+const healthLog = createLog('health');
+
+/** Скільки чекати відповіді бази в /healthz */
+const HEALTHZ_DB_TIMEOUT_MS = 2000;
+
+/** Версія з package.json (у образі Docker він лежить у /app) */
+const packageJsonUrl = new URL('../../../package.json', import.meta.url);
+const APP_VERSION: string = JSON.parse(readFileSync(packageJsonUrl, 'utf8')).version;
+
+/** Відмова, якщо promise не завершився за ms (сам запит не скасовується - лише не чекаємо його) */
+const withTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> => {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`timeout after ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+};
 
 /** Тека з файлами Swagger UI (пакет swagger-ui-dist; без типів, тому шлях - через package.json) */
 const SWAGGER_UI_DIR = path.dirname(createRequire(import.meta.url).resolve('swagger-ui-dist/package.json'));
@@ -38,6 +56,17 @@ export const createPublicRouter = ({ ctx, db, limiters, publicStats }: Deps): Ro
   const getStats = async (_req: Request, res: Response) => {
     res.set('Cache-Control', 'public, max-age=600');
     res.json(await publicStats());
+  };
+
+  /** Для healthcheck Docker і зовнішніх пінгів: лише «база відповідає»; деталі помилки - у лог, не у відповідь */
+  const getHealthz = async (_req: Request, res: Response) => {
+    try {
+      await withTimeout(db.query('select 1'), HEALTHZ_DB_TIMEOUT_MS);
+      res.json({ ok: true, version: APP_VERSION });
+    } catch (e) {
+      healthLog.warn('healthz: database check failed', { err: e });
+      res.status(503).json({ ok: false });
+    }
   };
 
   const getHealth = async (_req: Request, res: Response) => {
@@ -92,6 +121,7 @@ export const createPublicRouter = ({ ctx, db, limiters, publicStats }: Deps): Ro
     .use('/docs/assets',        swaggerAssets)
     .get('/stats',              getStats)
     .get('/health',             getHealth)
+    .get('/healthz',            getHealthz)
     .post('/key-requests',      postKeyRequest)
     .post('/contact',           postContact)
     .post('/telegram/webhook',  postTelegramWebhook);

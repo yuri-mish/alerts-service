@@ -13,7 +13,7 @@ export const REQUEST_ID_HEADER = 'X-Request-Id';
 const VALID_REQUEST_ID = /^[\w.:-]{1,64}$/;
 
 // службові й статичні адреси - на рівні debug, щоб не засмічувати лог
-const QUIET_PATHS = /^\/(health$|favicon\.svg$|robots\.txt$|og-image\.png$|hero-bg\.jpg$|docs\/assets\/)/;
+const QUIET_PATHS = /^\/(health$|healthz$|favicon\.svg$|robots\.txt$|og-image\.png$|hero-bg\.jpg$|docs\/assets\/)/;
 
 const requestId = (req: IncomingMessage, res: ServerResponse): string => {
   const incoming = req.headers['x-request-id'];

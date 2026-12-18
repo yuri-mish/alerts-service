@@ -209,5 +209,27 @@ export const createOpenApiSpec = () => ({
         },
       },
     },
+    '/healthz': {
+      get: {
+        tags: ['Сервіс'],
+        operationId: 'getHealthz',
+        summary: 'Чи працює сервіс (для моніторингу)',
+        description: 'Без ключа і без ліміту запитів. 200 - сервіс і база відповідають; 503 - база недоступна.',
+        security: [],
+        responses: {
+          200: {
+            description: 'Сервіс працює',
+            content: json({
+              type: 'object',
+              properties: { ok: { type: 'boolean', const: true }, version: { type: 'string', examples: ['1.0.0'] } },
+            }),
+          },
+          503: {
+            description: 'База недоступна',
+            content: json({ type: 'object', properties: { ok: { type: 'boolean', const: false } } }),
+          },
+        },
+      },
+    },
   },
 });

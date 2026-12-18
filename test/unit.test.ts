@@ -15,6 +15,8 @@ import express from 'express';
 import type { AddressInfo } from 'node:net';
 import { createLoggers, currentLogContext, withLogContext, wrapLogger } from '../src/core/log.ts';
 import { bindRequestContext, requestLogger } from '../src/http/request-log.ts';
+import { isTransientDbError, waitForDb, type Db, type Queryable } from '../src/core/db.ts';
+import { createServer } from '../src/http/server.ts';
 
 test('parseHistory: location_uid рядком, alert_level, null кінець', () => {
   const r = parseHistory({
@@ -207,6 +209,105 @@ test('HTTP: X-Request-Id - з запиту або новий, і reqId у кон
     const generated = bad.headers.get('x-request-id') ?? '';
     assert.match(generated, /^[0-9a-f-]{36}$/);
     assert.deepEqual(await bad.json(), { reqId: generated });
+  } finally {
+    server.close();
+  }
+});
+
+// --- очікування бази на старті (waitForDb) ---
+
+const dbError = (code: string) => Object.assign(new Error(`fake ${code}`), { code });
+
+/** Підробка пулу: кидає помилки зі списку по черзі, далі відповідає */
+const flakyDb = (errors: Error[]) => {
+  let calls = 0;
+  const db: Queryable = {
+    query: async () => {
+      calls++;
+      const error = errors.shift();
+      if (error) throw error;
+      return { rows: [{ '?column?': 1 }] };
+    },
+  };
+  return { db, calls: () => calls };
+};
+
+const FAST = { firstDelayMs: 1, maxDelayMs: 4 };
+
+test('waitForDb: база відповідає з першої спроби', async () => {
+  const { db, calls } = flakyDb([]);
+  assert.equal(await waitForDb(db, { timeoutMs: 1000, ...FAST }), 1);
+  assert.equal(calls(), 1);
+});
+
+test('waitForDb: тимчасові помилки (ECONNREFUSED, 57P03, AggregateError) - повторює до успіху', async () => {
+  const aggregate = new AggregateError([dbError('ECONNREFUSED'), dbError('ECONNREFUSED')], 'connect failed');
+  const { db, calls } = flakyDb([dbError('ECONNREFUSED'), dbError('57P03'), aggregate, dbError('ECONNRESET')]);
+  assert.equal(await waitForDb(db, { timeoutMs: 1000, ...FAST }), 5);
+  assert.equal(calls(), 5);
+});
+
+test('waitForDb: неповторювана помилка (автентифікація) - кидає одразу, без повторів', async () => {
+  const authError = dbError('28P01');
+  const { db, calls } = flakyDb([authError]);
+  await assert.rejects(waitForDb(db, { timeoutMs: 1000, ...FAST }), (e) => e === authError);
+  assert.equal(calls(), 1);
+});
+
+test('waitForDb: база так і не піднялась - кидає після дедлайну, причина в cause', async () => {
+  const db: Queryable = {
+    query: async () => {
+      throw dbError('ECONNREFUSED');
+    },
+  };
+  const startedAt = Date.now();
+  await assert.rejects(waitForDb(db, { timeoutMs: 30, ...FAST }), (e: Error) => {
+    assert.match(e.message, /database not available after \d+ attempts/);
+    assert.equal((e.cause as { code: string }).code, 'ECONNREFUSED');
+    return true;
+  });
+  const elapsedMs = Date.now() - startedAt;
+  assert.ok(elapsedMs >= 30 && elapsedMs < 1000, `elapsed ${elapsedMs} ms`);
+});
+
+test("isTransientDbError: лише помилки з'єднання і 57P03", () => {
+  for (const code of ['ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'ECONNRESET', '57P03']) {
+    assert.equal(isTransientDbError(dbError(code)), true, code);
+  }
+  for (const code of ['28P01', '42P01', '3D000']) assert.equal(isTransientDbError(dbError(code)), false, code);
+  assert.equal(isTransientDbError(new Error('no code')), false);
+});
+
+// --- /healthz (база - підробка) ---
+
+test('/healthz: 200 з версією, коли база відповідає; 503 без деталей, коли ні; без ключа', async () => {
+  let dbUp = true;
+  const db = {
+    query: async () => {
+      if (!dbUp) throw dbError('ECONNREFUSED');
+      return { rows: [] };
+    },
+  } as unknown as Db;
+  const server = createServer({
+    db,
+    fetcher: async () => [],
+    adminKey: 'admin-key',
+    rateLimitPerMin: 1,
+    telegram: null,
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    // ліміт на ключ (1/хв) не діє: ключа немає
+    for (let i = 0; i < 3; i++) {
+      const ok = await fetch(`${base}/healthz`);
+      assert.equal(ok.status, 200);
+      assert.deepEqual(await ok.json(), { ok: true, version: '1.0.0' });
+    }
+    dbUp = false;
+    const down = await fetch(`${base}/healthz`);
+    assert.equal(down.status, 503);
+    assert.deepEqual(await down.json(), { ok: false });
   } finally {
     server.close();
   }
