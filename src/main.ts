@@ -5,6 +5,7 @@ import { createFetcher } from './sync/alerts-api.ts';
 import { createServer } from './http/server.ts';
 import { startScheduler } from './sync/scheduler.ts';
 import { createLog, flushLogs } from './core/log.ts';
+import { appVersion } from './core/version.ts';
 import { setupTelegram } from './notify/telegram.ts';
 import { startMonitor } from './notify/monitor.ts';
 
@@ -19,56 +20,63 @@ const crash = (msg: string, err: unknown) => {
 process.on('uncaughtException', (err) => crash('uncaught exception', err));
 process.on('unhandledRejection', (reason) => crash('unhandled rejection', reason));
 
-requireConfig('alertsToken', 'apiKey');
+const start = async () => {
+  requireConfig('alertsToken', 'apiKey');
 
-const db = createPool(config.databaseUrl);
-// після перезапуску сервера Postgres може стартувати пізніше за контейнер - чекаємо, а не падаємо одразу
-try {
+  const db = createPool(config.databaseUrl);
+  // після перезапуску сервера Postgres може стартувати пізніше за контейнер - чекаємо, а не падаємо одразу
   await waitForDb(db, { timeoutMs: config.dbWaitTimeoutMs });
-} catch (e) {
-  crash('database not available', e);
-}
-await migrate(db);
+  await migrate(db);
 
-const fetcher = createFetcher(config.alertsToken);
-const telegram = await setupTelegram({
-  botToken: config.telegramBotToken,
-  chatId: config.telegramChatId,
-  publicUrl: config.publicUrl,
-});
-const server = createServer({
-  db,
-  fetcher,
-  adminKey: config.apiKey,
-  rateLimitPerMin: config.rateLimitPerMin,
-  telegram,
-});
-server.listen(config.port, config.host, () => {
-  log.info('listening', {
-    host: config.host,
-    port: config.port,
-    syncTime: config.syncTime,
-    timeZone: config.timeZone,
-    logLevel: config.logLevel,
-    logDir: config.logDir || null,
-    logRetentionDays: config.logRetentionDays,
+  const fetcher = createFetcher(config.alertsToken);
+  const telegram = await setupTelegram({
+    botToken: config.telegramBotToken,
+    chatId: config.telegramChatId,
+    publicUrl: config.publicUrl,
   });
-});
-const stopScheduler = startScheduler(db, fetcher, config.syncTime);
+  const server = createServer({
+    db,
+    fetcher,
+    adminKey: config.apiKey,
+    rateLimitPerMin: config.rateLimitPerMin,
+    telegram,
+  });
+  server.listen(config.port, config.host, () => {
+    log.info('listening', {
+      ...appVersion,
+      host: config.host,
+      port: config.port,
+      syncTime: config.syncTime,
+      timeZone: config.timeZone,
+      logLevel: config.logLevel,
+      logDir: config.logDir || null,
+      logRetentionDays: config.logRetentionDays,
+    });
+  });
+  const stopScheduler = startScheduler(db, fetcher, config.syncTime);
 
-const stopMonitor = startMonitor(db, telegram, config.monitorBackupDir);
+  const stopMonitor = startMonitor(db, telegram, config.monitorBackupDir);
 
-const shutdown = (sig: string) => {
-  log.info('shutdown', { sig });
-  stopScheduler();
-  stopMonitor();
-  server.close(() =>
-    db.end().finally(() => {
-      flushLogs();
-      process.exit(0);
-    }),
-  );
-  setTimeout(() => process.exit(0), 10_000).unref();
+  const shutdown = (sig: string) => {
+    log.info('shutdown', { sig });
+    stopScheduler();
+    stopMonitor();
+    server.close(() =>
+      db.end().finally(() => {
+        flushLogs();
+        process.exit(0);
+      }),
+    );
+    setTimeout(() => process.exit(0), 10_000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 };
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGINT', () => shutdown('SIGINT'));
+
+// помилка старту (база, міграції, конфігурація) - через crash: відхилений await верхнього рівня модуля
+// не доходить до unhandledRejection, Node лише друкує його в stderr, і в лог-файлах його не було б
+try {
+  await start();
+} catch (e) {
+  crash('startup failed', e);
+}

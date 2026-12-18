@@ -164,6 +164,11 @@
   (60 с; повтори лише на помилках з'єднання і `57P03`) — після перезапуску VPS контейнер стартує раніше за Postgres;
   у пулу є `pool.on('error')`. `GET /healthz` (без ключа, `select 1` з таймаутом 2 с → 200 з `version` / 503 без деталей)
   — healthcheck у `docker-compose.yml` (`start_period` 90 с > дедлайну очікування бази). `/health` (останній прогін) лишився.
+  Увесь старт `main.ts` — у `start()` під `try/catch` → `crash()` (відхилений await верхнього рівня не доходить до
+  `unhandledRejection`); `log.ts` чекає відкриття файлу логів, інакше ранній `fatal` був би лише в stdout.
+- Версія — **автоматично** (вимога користувача, 18.12.2026): `deploy.sh` пише `src/build-info.json` (не в git):
+  MAJOR.MINOR з `package.json`, PATCH = `git rev-list --count HEAD`, + хеш коміту, `-dirty` при незакомічених змінах
+  (напр. `1.0.13+b836dc9`); читає `src/core/version.ts` → `/healthz`, OpenAPI, рядок `listening`. Без файлу — `package.json`.
 - `deploy.sh` — деплой на VPS; `scripts/backup.sh` — `pg_dump` (пароль лише через `PGPASSWORD`, не аргументом).
 - Тести (16.11.2026 розбито за темами): `test/unit.test.ts` — без бази (розбір API, ліміти, вебхук, схеми zod;
   `npm run test:unit`, працює й локально); з базою — `sync`, `api`, `key-requests`, `notify` `.test.ts`; спільне —

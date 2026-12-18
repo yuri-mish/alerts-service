@@ -1,10 +1,10 @@
 // Маршрути без ключа: сторінки сайту, документація API, статистика для графіка, форми лендінгу, вебхук Telegram.
-import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import express, { type Request, type Response, type Router } from 'express';
 import { config } from '../../core/config.ts';
 import { createLog } from '../../core/log.ts';
+import { appVersion } from '../../core/version.ts';
 import { createSitePages, type StaticPage } from '../../site/site.ts';
 import {
   handleTelegramUpdate,
@@ -21,10 +21,6 @@ const healthLog = createLog('health');
 
 /** Скільки чекати відповіді бази в /healthz */
 const HEALTHZ_DB_TIMEOUT_MS = 2000;
-
-/** Версія з package.json (у образі Docker він лежить у /app) */
-const packageJsonUrl = new URL('../../../package.json', import.meta.url);
-const APP_VERSION: string = JSON.parse(readFileSync(packageJsonUrl, 'utf8')).version;
 
 /** Відмова, якщо promise не завершився за ms (сам запит не скасовується - лише не чекаємо його) */
 const withTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> => {
@@ -62,7 +58,7 @@ export const createPublicRouter = ({ ctx, db, limiters, publicStats }: Deps): Ro
   const getHealthz = async (_req: Request, res: Response) => {
     try {
       await withTimeout(db.query('select 1'), HEALTHZ_DB_TIMEOUT_MS);
-      res.json({ ok: true, version: APP_VERSION });
+      res.json({ ok: true, version: appVersion.version });
     } catch (e) {
       healthLog.warn('healthz: database check failed', { err: e });
       res.status(503).json({ ok: false });

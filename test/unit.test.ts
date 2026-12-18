@@ -17,6 +17,7 @@ import { createLoggers, currentLogContext, withLogContext, wrapLogger } from '..
 import { bindRequestContext, requestLogger } from '../src/http/request-log.ts';
 import { isTransientDbError, waitForDb, type Db, type Queryable } from '../src/core/db.ts';
 import { createServer } from '../src/http/server.ts';
+import { appVersion } from '../src/core/version.ts';
 
 test('parseHistory: location_uid рядком, alert_level, null кінець', () => {
   const r = parseHistory({
@@ -302,7 +303,7 @@ test('/healthz: 200 з версією, коли база відповідає; 5
     for (let i = 0; i < 3; i++) {
       const ok = await fetch(`${base}/healthz`);
       assert.equal(ok.status, 200);
-      assert.deepEqual(await ok.json(), { ok: true, version: '1.0.0' });
+      assert.deepEqual(await ok.json(), { ok: true, version: appVersion.version });
     }
     dbUp = false;
     const down = await fetch(`${base}/healthz`);

@@ -29,6 +29,20 @@ done
 
 SSH="ssh -p $SSH_PORT $SSH_HOST"
 
+# Версія збірки (src/core/version.ts) - автоматично з git: MAJOR.MINOR з package.json, PATCH = кількість комітів
+# (кожен коміт піднімає номер на 1), + короткий хеш коміту і -dirty, якщо є незакомічені зміни.
+# Новий MAJOR/MINOR - вручну в package.json. Файл лише для заливки (не в git), після деплою видаляється.
+BASE_VERSION=$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')")
+VERSION="$BASE_VERSION.$(git rev-list --count HEAD)"
+COMMIT=$(git rev-parse --short HEAD)
+DIRTY=false
+if [ -n "$(git status --porcelain)" ]; then DIRTY=true; fi
+BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+printf '{"version":"%s","commit":"%s","dirty":%s,"builtAt":"%s"}\n' "$VERSION" "$COMMIT" "$DIRTY" "$BUILT_AT" \
+  > src/build-info.json
+trap 'rm -f src/build-info.json' EXIT
+echo "==> Версія: $VERSION+$COMMIT$([ "$DIRTY" = true ] && echo -dirty || true)"
+
 echo "==> 1/3 Заливка коду на VPS"
 tar --exclude=node_modules --exclude=.env --exclude=.env.db --exclude=.env.deploy --exclude=CLAUDE.local.md \
   --exclude=.claude --exclude=.git -cf - . \

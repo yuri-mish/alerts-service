@@ -3,6 +3,7 @@
 // Ендпоінти адміністратора свідомо не описуємо.
 import { z } from 'zod';
 import { config } from '../core/config.ts';
+import { appVersion } from '../core/version.ts';
 import { oneCQuery, periodsQuery, summaryQuery } from './handlers/data.ts';
 
 /** Пояснення до параметрів рядка запиту (однакові назви - однаковий зміст у всіх ендпоінтах) */
@@ -138,7 +139,7 @@ export const createOpenApiSpec = () => ({
   openapi: '3.1.0',
   info: {
     title: 'API історії повітряних тривог',
-    version: '1.0.0',
+    version: appVersion.version,
     description:
       'Історія повітряних тривог по областях, районах і громадах України (джерело - alerts.in.ua), ' +
       'оновлюється щоночі. Тривоги розрізані по добах (київський час): одна тривога через північ - два рядки. ' +
@@ -221,7 +222,10 @@ export const createOpenApiSpec = () => ({
             description: 'Сервіс працює',
             content: json({
               type: 'object',
-              properties: { ok: { type: 'boolean', const: true }, version: { type: 'string', examples: ['1.0.0'] } },
+              properties: {
+                ok: { type: 'boolean', const: true },
+                version: { type: 'string', examples: ['1.0.13+b836dc9'] },
+              },
             }),
           },
           503: {

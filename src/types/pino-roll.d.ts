@@ -14,7 +14,12 @@ declare module 'pino-roll' {
     /** Скільки файлів лишати; removeOtherLogFiles - рахувати й файли попередніх запусків процесу */
     limit?: { count?: number; removeOtherLogFiles?: boolean };
   };
-  type PinoRollStream = import('pino').DestinationStream & NodeJS.EventEmitter & { flushSync: () => void };
+  type PinoRollStream = import('pino').DestinationStream &
+    NodeJS.EventEmitter & {
+      flushSync: () => void;
+      /** Дескриптор файлу; -1, доки файл ще відкривається (тоді буде подія 'ready') */
+      fd: number;
+    };
   const pinoRoll: (options: PinoRollOptions) => Promise<PinoRollStream>;
   export default pinoRoll;
 }

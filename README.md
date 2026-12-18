@@ -56,6 +56,8 @@ curl -H "X-Api-Key: $KEY" -X POST "https://alerts.starsam.net/sync?wait=1"
 - На старті сервіс чекає Postgres (`select 1`, повтори 1, 2, 4 … 10 с) до `DB_WAIT_TIMEOUT_MS` (60 с), повторює лише помилки з'єднання
   (`ECONNREFUSED`, `57P03` тощо; автентифікація/SQL — одразу помилка); далі fatal і `exit 1` — Docker перезапустить.
   У `docker-compose.yml` — healthcheck на `/healthz` (`docker ps`: healthy).
+- Версія (`/healthz`, `/openapi.json`, лог старту) — автоматично при деплої: `MAJOR.MINOR` з `package.json`, останнє число —
+  кількість комітів, + хеш коміту (`-dirty` — були незакомічені зміни), напр. `1.0.13+b836dc9`.
 - Міграції застосовуються при старті. Разовий прогін: `docker compose run --rm alerts node src/sync-once.ts`.
 - Тести (потрібен Postgres, працюють в окремій схемі): `set -a; . ./.env.db; set +a; npm test`.
 

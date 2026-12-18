@@ -10,6 +10,7 @@
 // і токени Telegram у тексті вирізаються з готового рядка.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { accessSync, constants, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pino, type DestinationStream, type Logger, type LoggerOptions } from 'pino';
@@ -123,6 +124,9 @@ const openLogFiles = async (): Promise<{ stream: FileStream | null; problem?: st
       // лишаються останні logRetentionDays файлів (і після перезапусків), старіші видаляються при ротації
       limit: { count: config.logRetentionDays, removeOtherLogFiles: true },
     });
+    // файл відкривається асинхронно: без очікування аварія в перші мілісекунди старту (напр. помилка конфігурації)
+    // встигла б лише в stdout - flushSync до відкриття файлу нічого не пише
+    if (stream.fd < 0) await once(stream, 'ready');
     return { stream };
   } catch (e) {
     return { stream: null, problem: (e as Error).message };
